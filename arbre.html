@@ -1,0 +1,196 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><script>(function(h,o,u,n,d){h=h[d]=h[d]||{q:[],onReady:function(c){h.q.push(c)}};d=o.createElement(u);d.async=1;d.src=n;d.crossOrigin='';n=o.getElementsByTagName(u)[0];n.parentNode.insertBefore(d,n)})(window,document,'script','https://www.datadoghq-browser-agent.com/eu1/v7/datadog-rum.js','DD_RUM');window.DD_RUM.onReady(function(){window.DD_RUM.init({"applicationId": "35dee56b-cd0e-4ede-b123-d43fa4fe6e89", "clientToken": "pube4f9a6b3189212cb7cbf2625176c987e", "site": "datadoghq.eu", "service": "genealogie", "env": "prod", "version": "e2ccecf", "sessionSampleRate": 100, "sessionReplaySampleRate": 0, "trackUserInteractions": true, "trackResources": true, "trackLongTasks": true, "defaultPrivacyLevel": "mask-user-input"})});</script><title>Famille</title><link rel="stylesheet" href="style.css"></head><body class="arbre"><header class="top"><a class="home" href="index.html">← Famille</a></header><main><div id="vue" data-depart="I6"><div id="scene"></div></div><div id="msg">Chargement…</div><div id="legende" class="hidden"><i></i>lien probable, non confirmé</div><div class="outils"><button type="button" id="tout">Tout</button><button type="button" id="recentrer">Recentrer</button><button type="button" id="moins" aria-label="Dézoomer">−</button><button type="button" id="zplus" aria-label="Zoomer">+</button></div><script>
+(function(){
+  // Vue en arbre : une personne au centre, ancêtres au-dessus, descendants
+  // au-dessous. Dans arbre.json, 0 = inconnu et 1 = personne vivante (masquée).
+  // Liens probables, en pointillé : « q » = parents probables, u[2] = enfants probables.
+  var W=116,H=66,HM=82,G=14,GF=30,PAS=122,PROF=2;
+  var vue=document.getElementById('vue'),scene=document.getElementById('scene'),
+      msg=document.getElementById('msg'),bTout=document.getElementById('tout'),
+      titre=document.title,data=null,moi=null,ouverts={},tout=false,x=0,y=0,k=1;
+
+  function connu(id){return typeof id==='string'&&data.hasOwnProperty(id);}
+
+  // Une branche = {els, liens, plus, rang}. rang[i]=[gauche,droite] à la i-ème
+  // génération ; tout est relatif au centre de la personne de tête.
+  function decale(b,dx){
+    b.els.forEach(function(e){e.x+=dx;}); b.plus.forEach(function(e){e.x+=dx;});
+    b.liens.forEach(function(l){for(var i=0;i<l.length;i++)l[i][0]+=dx;});
+    b.rang.forEach(function(r){r[0]+=dx;r[1]+=dx;}); b.x=(b.x||0)+dx;
+  }
+  function range(bs,ecart){ // place les branches côte à côte, au plus serré
+    var rang=[];
+    bs.forEach(function(b,i){
+      var dx=i?-Infinity:0;
+      b.rang.forEach(function(r,n){if(rang[n])dx=Math.max(dx,rang[n][1]+ecart(i)-r[0]);});
+      decale(b,dx);
+      b.rang.forEach(function(r,n){
+        rang[n]=rang[n]?[Math.min(rang[n][0],r[0]),Math.max(rang[n][1],r[1])]:[r[0],r[1]];});
+    });
+  }
+  function absorbe(b,o){
+    b.els=b.els.concat(o.els);b.liens=b.liens.concat(o.liens);b.plus=b.plus.concat(o.plus);
+    o.rang.forEach(function(r,n){var c=b.rang[n+1];
+      b.rang[n+1]=c?[Math.min(c[0],r[0]),Math.max(c[1],r[1])]:[r[0],r[1]];});
+  }
+  function bas(n){return n===0?HM/2:n*PAS+H/2;}
+  function haut(n){return n===0?-HM/2:n*PAS-H/2;}
+
+  function lien(prob,pts){pts.prob=prob;return pts;}
+  function ancetres(id,n,cle,prob){
+    var b={els:n?[{id:id,x:0,n:-n,cle:cle,prob:prob?'b':''}]:[],liens:[],plus:[],rang:[[-W/2,W/2]]};
+    if(!connu(id))return b;
+    var ps=data[id].p.filter(function(q){return q!==0;});
+    if(!ps.length)return b;
+    if(n>=PROF&&!tout&&!ouverts[cle]){b.plus.push({x:0,y:haut(-n)-13,cle:cle});return b;}
+    var bs=ps.map(function(q,i){return ancetres(q,n+1,cle+'p'+i,data[id].q);});
+    range(bs,function(){return G;});
+    var m=(bs[0].x+bs[bs.length-1].x)/2, my=haut(-n)-(PAS-H)/2+(n?0:(HM-H)/4);
+    bs.forEach(function(o){decale(o,-m);b.liens.push(lien(data[id].q,[[0,haut(-n)],[0,my],[o.x,my],[o.x,bas(-(n+1))]]));absorbe(b,o);});
+    return b;
+  }
+
+  function descendants(id,n,cle,prob){
+    var b={els:[{id:id,x:0,n:n,moi:n===0,cle:cle,prob:prob?'h':''}],liens:[],plus:[],rang:[[-W/2,W/2]]};
+    if(!connu(id))return b;
+    var us=data[id].u, nb=us.filter(function(u){return u[0]!==0;}).length,
+        g=0,d=0,fam=[],enfants=0;
+    us.forEach(function(u){ // le 1er de plusieurs conjoints va à gauche
+      var a=0,cote,e=u[1].concat(u[2]||[]);
+      if(u[0]!==0){
+        cote=(nb>1&&!g&&!d)?-1:1;
+        var c=cote<0?-(++g)*(W+G):(++d)*(W+G);
+        b.els.push({id:u[0],x:c,n:n}); a=c-cote*(W+G)/2;
+        b.liens.push([[a-G/2,n*PAS],[a+G/2,n*PAS]]);
+      }
+      enfants+=e.length;
+      if(e.length)fam.push({a:a,y0:u[0]===0?bas(n):n*PAS,e:e,sur:u[1].length});
+    });
+    b.rang[0]=[-W/2-g*(W+G),W/2+d*(W+G)];
+    if(!enfants)return b;
+    if(n>=PROF&&!tout&&!ouverts[cle]){b.plus.push({x:0,y:bas(n)+13,cle:cle});return b;}
+    fam.sort(function(p,q){return p.a-q.a;});
+    var bs=[],debut={},ancre=0;
+    fam.forEach(function(f,i){
+      if(i)debut[bs.length]=1;
+      f.b=f.e.map(function(e,j){return descendants(e,n+1,cle+'e'+i+'_'+j,j>=f.sur);});
+      bs=bs.concat(f.b); ancre+=f.a/fam.length;
+    });
+    range(bs,function(i){return debut[i]?GF:G;});
+    var m=(bs[0].x+bs[bs.length-1].x)/2-ancre;
+    bs.forEach(function(o){decale(o,-m);});
+    fam.forEach(function(f,i){
+      var my=haut(n+1)-12-(fam.length-1-i)*8;
+      f.b.forEach(function(o,j){ // pointillé à côté du trait plein s'il y a aussi des enfants certains
+        var prob=j>=f.sur,d=prob&&f.sur?4:0;
+        b.liens.push(lien(prob,[[f.a+d,f.y0],[f.a+d,my-d],[o.x,my-d],[o.x,haut(n+1)]]));absorbe(b,o);});
+    });
+    return b;
+  }
+
+  function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;
+    if(txt!==undefined)e.textContent=txt;return e;}
+  var boite=null,abscisse={};
+  function dessine(){
+    scene.textContent='';
+    var up=ancetres(moi,0,'a'),dn=descendants(moi,0,'d'),els=up.els.concat(dn.els),
+        liens=up.liens.concat(dn.liens),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    [false,true].forEach(function(prob){
+      var path=document.createElementNS('http://www.w3.org/2000/svg','path');
+      if(prob)path.setAttribute('class','prob');
+      path.setAttribute('d',liens.filter(function(l){return !!l.prob===prob;}).map(function(l){
+        return 'M'+l.map(function(p){return p.join(' ');}).join('L');}).join(''));
+      svg.appendChild(path);
+    });
+    scene.appendChild(svg);
+    document.getElementById('legende').className=liens.some(function(l){return l.prob;})?'':'hidden';
+    boite=[0,0,0,0];abscisse={};
+    els.forEach(function(e){
+      if(e.cle)abscisse[e.cle]=e.x;
+      var p=connu(e.id)?data[e.id]:null,h=e.moi?HM:H,a=el(p?'a':'div','pers '+(p?p.s:'')+(e.moi?' moi':'')+(e.prob?' prob':''));
+      if(p){
+        a.href=e.moi?'p/'+e.id+'.html':'#'+e.id; a.draggable=false;
+        a.title=(p.g+' '+p.n).trim()+(p.d?' ('+p.d+')':'');
+        if(p.g)a.appendChild(el('span','',p.g));
+        if(p.n)a.appendChild(el('span','s',p.n));
+        if(!p.g&&!p.n)a.appendChild(el('span','','Sans nom'));
+        if(p.d)a.appendChild(el('span','d',p.d));
+        if(e.moi)a.appendChild(el('span','f','Voir la fiche ›'));
+      }else a.appendChild(el('span','living','Pers. vivante'));
+      if(e.prob){a.appendChild(el('span','p '+e.prob,'probable'));a.title=(a.title?a.title+' – ':'')+'lien probable, non confirmé';}
+      a.style.left=(e.x-W/2)+'px';a.style.top=(e.n*PAS-h/2)+'px';scene.appendChild(a);
+      boite=[Math.min(boite[0],e.x-W/2),Math.min(boite[1],e.n*PAS-h/2),Math.max(boite[2],e.x+W/2),Math.max(boite[3],e.n*PAS+h/2)];
+    });
+    up.plus.concat(dn.plus).forEach(function(q){
+      var c=el('button','plus','+');c.type='button';
+      c.setAttribute('aria-label',q.cle[0]==='a'?'Afficher les parents':'Afficher les enfants');
+      c.style.left=(q.x-16)+'px';c.style.top=(q.y-16)+'px';
+      c.onclick=function(){
+        ouverts[q.cle]=1; var ax=q.x; dessine();
+        // garder la personne dépliée sous le doigt
+        x+=(ax-abscisse[q.cle])*k; pose();
+      };
+      scene.appendChild(c);
+    });
+  }
+  function pose(){scene.style.transform='translate('+x+'px,'+y+'px) scale('+k+')';}
+  function centre(){
+    var l=vue.clientWidth,h=vue.clientHeight;
+    k=Math.max(.72,Math.min(1,(l-16)/(boite[2]-boite[0])));
+    x=l/2;y=h/2;pose();
+  }
+  function entier(){
+    var l=vue.clientWidth,h=vue.clientHeight,bl=boite[2]-boite[0],bh=boite[3]-boite[1];
+    k=Math.max(.03,Math.min(1,(l-24)/bl,(h-90)/bh));
+    x=l/2-k*(boite[0]+bl/2);y=(h-60)/2-k*(boite[1]+bh/2);pose();
+  }
+  function zoom(f,cx,cy){
+    var n=Math.max(.03,Math.min(2.5,k*f));x=cx-(cx-x)*n/k;y=cy-(cy-y)*n/k;k=n;pose();
+  }
+  function va(){
+    var id=decodeURIComponent(location.hash.slice(1))||vue.getAttribute('data-depart');
+    if(!connu(id)){msg.textContent='Personne introuvable dans l’arbre.';msg.className='';scene.textContent='';moi=null;return;}
+    msg.className='hidden';moi=id;ouverts={};tout=false;bTout.textContent='Tout';
+    document.title=(data[id].g+' '+data[id].n).trim()+' – '+titre;
+    dessine();centre();
+  }
+
+  // Déplacer d'un doigt, zoomer à deux doigts ou à la molette
+  var doigts={},bouge=false,dep=null;
+  function pts(){return Object.keys(doigts).map(function(i){return doigts[i];});}
+  vue.addEventListener('pointerdown',function(e){
+    if(e.button)return; if(!pts().length){bouge=false;dep=[e.clientX,e.clientY];}
+    doigts[e.pointerId]=[e.clientX,e.clientY];});
+  window.addEventListener('pointermove',function(e){
+    var av=doigts[e.pointerId];if(!av||!moi)return;
+    var ps=pts();
+    if(!bouge&&ps.length<2&&Math.hypot(e.clientX-dep[0],e.clientY-dep[1])<7)return;
+    if(!bouge){bouge=true;vue.classList.add('drag');}
+    var o=ps.length>1?ps.filter(function(p){return p!==av;})[0]:null,r=vue.getBoundingClientRect();
+    if(o){
+      var d0=Math.hypot(av[0]-o[0],av[1]-o[1]),d1=Math.hypot(e.clientX-o[0],e.clientY-o[1]);
+      x+=(e.clientX-av[0])/2;y+=(e.clientY-av[1])/2;
+      if(d0>10)zoom(d1/d0,(e.clientX+o[0])/2-r.left,(e.clientY+o[1])/2-r.top);
+    }else{x+=e.clientX-av[0];y+=e.clientY-av[1];pose();}
+    doigts[e.pointerId]=[e.clientX,e.clientY];});
+  function fin(e){delete doigts[e.pointerId];if(!pts().length)vue.classList.remove('drag');}
+  window.addEventListener('pointerup',fin);window.addEventListener('pointercancel',fin);
+  vue.addEventListener('click',function(e){if(bouge&&e.detail){e.preventDefault();e.stopPropagation();}},true);
+  vue.addEventListener('dragstart',function(e){e.preventDefault();});
+  vue.addEventListener('wheel',function(e){e.preventDefault();var r=vue.getBoundingClientRect();
+    if(moi)zoom(Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015)),e.clientX-r.left,e.clientY-r.top);},{passive:false});
+  // Au clavier, le navigateur fait défiler la zone : on déplace l'arbre à la place
+  vue.addEventListener('scroll',function(){x-=vue.scrollLeft;y-=vue.scrollTop;vue.scrollLeft=vue.scrollTop=0;pose();});
+
+  function bouton(id,f){document.getElementById(id).onclick=function(){if(moi)f();};}
+  bouton('moins',function(){zoom(1/1.3,vue.clientWidth/2,vue.clientHeight/2);});
+  bouton('zplus',function(){zoom(1.3,vue.clientWidth/2,vue.clientHeight/2);});
+  bouton('recentrer',centre);
+  bouton('tout',function(){tout=!tout;ouverts={};bTout.textContent=tout?'Réduire':'Tout';dessine();if(tout)entier();else centre();});
+  window.addEventListener('hashchange',function(){if(data)va();});
+  var larg=vue.clientWidth,ht=vue.clientHeight;
+  window.addEventListener('resize',function(){x+=(vue.clientWidth-larg)/2;y+=(vue.clientHeight-ht)/2;
+    larg=vue.clientWidth;ht=vue.clientHeight;if(moi)pose();});
+  fetch('arbre.json').then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(d){data=d;va();})
+    .catch(function(){msg.textContent='Impossible de charger l’arbre. Réessaie dans un instant.';msg.className='';});
+})();
+</script></main><footer>Personnes vivantes masquées · généré le 26/12/2026</footer></body></html>
